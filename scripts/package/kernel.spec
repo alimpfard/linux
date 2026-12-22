@@ -2,8 +2,9 @@
 %{!?_arch: %define _arch dummy}
 %{!?make: %define make make}
 %define makeflags %{?_smp_mflags} ARCH=%{ARCH}
+%{!?pkg_name: %define pkg_name kernel}
 
-Name: kernel
+Name: %{pkg_name}
 Summary: The Linux Kernel
 Version: %(echo %{KERNELRELEASE} | sed -e 's/-/_/g')
 Release: %{pkg_release}%{?dist}
@@ -15,6 +16,11 @@ Source0: linux.tar.gz
 Source1: config
 Source2: diff.patch
 Provides: kernel-%{KERNELRELEASE}
+%if "%{pkg_name}" != "kernel"
+# Keep package managers treating this as a kernel: installed side by side,
+# never upgraded in place, and the running one protected from removal
+Provides: installonlypkg(kernel)
+%endif
 BuildRequires: bc binutils bison dwarves
 BuildRequires: (elfutils-devel or libdw-devel)
 BuildRequires: (elfutils-libelf-devel or libelf-devel) flex
@@ -40,7 +46,7 @@ glibc package.
 Summary: Development package for building kernel modules to match the %{version} kernel
 Group: System Environment/Kernel
 AutoReqProv: no
-%description -n kernel-devel
+%description devel
 This package provides kernel headers and makefiles sufficient to build modules
 against the %{version} kernel package.
 %endif

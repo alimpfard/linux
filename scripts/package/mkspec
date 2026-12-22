@@ -23,6 +23,10 @@ else
 echo '%define with_devel 0'
 fi
 
+if [ -n "${RPM_PKG_NAME:-}" ]; then
+	echo "%define pkg_name ${RPM_PKG_NAME}"
+fi
+
 if [ -n "${RPM_DTB_DIRS:-}" ]; then
 	echo "%define dtb_dirs ${RPM_DTB_DIRS}"
 fi
