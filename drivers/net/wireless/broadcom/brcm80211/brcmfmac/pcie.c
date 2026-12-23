@@ -396,6 +396,8 @@ struct brcmf_pciedev_info {
 	enum brcmf_pcie_state state;
 	bool in_irq;
 	struct pci_dev *pdev;
+	/* Completed once brcmf_pcie_setup() is done with a firmware request */
+	struct completion fw_done;
 	char fw_name[BRCMF_FW_NAME_LEN];
 	char sig_name[BRCMF_FW_NAME_LEN];
 	char nvram_name[BRCMF_FW_NAME_LEN];
@@ -1730,6 +1732,7 @@ static int brcmf_pcie_reset(struct device *dev)
 		return -ENOMEM;
 	}
 
+	reinit_completion(&devinfo->fw_done);
 	err = brcmf_fw_get_firmwares(dev, fwreq, brcmf_pcie_setup);
 	if (err) {
 		dev_err(dev, "Failed to prepare FW request\n");
@@ -2591,12 +2594,15 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
 
 	brcmf_pcie_fwcon_timer(devinfo, true);
 
+	complete_all(&devinfo->fw_done);
 	return;
 
 fail:
 	brcmf_err(bus, "Dongle setup failed\n");
 	brcmf_pcie_bus_console_read(devinfo, true);
 	brcmf_fw_crashed(dev);
+	/* Before the release, whose remove would otherwise wait on us */
+	complete_all(&devinfo->fw_done);
 	device_release_driver(dev);
 }
 
@@ -2923,6 +2929,7 @@ brcmf_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		goto fail_brcmf;
 	}
 
+	init_completion(&devinfo->fw_done);
 	ret = brcmf_fw_get_firmwares(bus->dev, fwreq, brcmf_pcie_setup);
 	if (ret < 0) {
 		kfree(fwreq);
@@ -2960,7 +2967,19 @@ brcmf_pcie_remove(struct pci_dev *pdev)
 	if (bus == NULL)
 		return;
 
+	/*
+	 * The firmware request from probe completes asynchronously, and
+	 * brcmf_pcie_setup() would run against freed state if we got here
+	 * first. That happens when the device is removed right after
+	 * probing, e.g. by a hotplug slot being powered off again. If setup
+	 * fails, it releases the driver itself and drvdata is gone after.
+	 */
 	devinfo = bus->bus_priv.pcie->devinfo;
+	wait_for_completion(&devinfo->fw_done);
+	bus = dev_get_drvdata(&pdev->dev);
+	if (bus == NULL)
+		return;
+
 	brcmf_pcie_bus_console_read(devinfo, false);
 	brcmf_pcie_fwcon_timer(devinfo, false);
 
@@ -2972,6 +2991,8 @@ brcmf_pcie_remove(struct pci_dev *pdev)
 		synchronize_irq(pdev->irq);
 
 	brcmf_bus_cancel_reset_work(bus);
+	/* A reset that was in flight may have requested firmware again */
+	wait_for_completion(&devinfo->fw_done);
 
 	brcmf_detach(&pdev->dev);
 	brcmf_free(&pdev->dev);
